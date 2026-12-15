@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Noria
+GenericName=Roue d'applications
+Comment=Lance tes applis en maintenant un bouton de la souris
+Exec=noria
+Icon=noria
+Terminal=false
+Categories=Utility;GTK;
+Keywords=roue;souris;lanceur;radial;pie;menu;bouton;
+StartupNotify=false

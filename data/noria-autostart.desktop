@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Noria
+Comment=Roue d'applications sur le bouton latéral de la souris
+Exec=noria --daemon
+Icon=noria
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=2

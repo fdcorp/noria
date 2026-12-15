@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3243"/>
+      <stop offset="1" stop-color="#141821"/>
+    </linearGradient>
+    <linearGradient id="hl" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5aa2ff"/>
+      <stop offset="1" stop-color="#2468e0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <g>
+    <path d="M42.76,23.20 A46,46 0 0 1 85.24,23.20 L73.70,45.37 A21,21 0 0 0 54.30,45.37 Z" fill="#e9ecf5" fill-opacity="0.9"/>
+    <path d="M109.96,66.01 A46,46 0 0 1 88.72,102.80 L75.28,81.71 A21,21 0 0 0 84.98,64.92 Z" fill="#e9ecf5" fill-opacity="0.9"/>
+    <path d="M85.24,104.80 A46,46 0 0 1 42.76,104.80 L54.30,82.63 A21,21 0 0 0 73.70,82.63 Z" fill="#e9ecf5" fill-opacity="0.9"/>
+    <path d="M39.28,102.80 A46,46 0 0 1 18.04,66.01 L43.02,64.92 A21,21 0 0 0 52.72,81.71 Z" fill="#e9ecf5" fill-opacity="0.9"/>
+    <path d="M18.04,61.99 A46,46 0 0 1 39.28,25.20 L52.72,46.29 A21,21 0 0 0 43.02,63.08 Z" fill="#e9ecf5" fill-opacity="0.9"/>
+    <path d="M88.72,25.20 A46,46 0 0 1 109.96,61.99 L84.98,63.08 A21,21 0 0 0 75.28,46.29 Z" fill="url(#hl)" transform="translate(2.2,-2.2)"/>
+  </g>
+  <circle cx="64" cy="64" r="9" fill="#141821"/>
+  <circle cx="64" cy="64" r="4" fill="#5aa2ff"/>
+</svg>

@@ -1,0 +1,58 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write          # nécessaire pour joindre le .deb à une release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: La version du tag correspond à celle du code
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          code="v$(sed -n 's/^VERSION = "\(.*\)"/\1/p' noria.py)"
+          test "$code" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME ≠ version du code $code"; exit 1; }
+          grep -q "^## \[${code#v}\]" CHANGELOG.md || { echo "CHANGELOG.md n'a pas d'entrée pour ${code#v}"; exit 1; }
+
+      - name: Dépendances
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 xvfb
+
+      - name: Tests
+        run: xvfb-run -a python3 -m unittest discover -s tests -v
+
+      - name: Construire le .deb
+        run: |
+          ./packaging/build-deb.sh
+          cd dist && sha256sum *.deb > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noria-deb
+          path: |
+            dist/*.deb
+            dist/SHA256SUMS
+
+      - name: Notes de version (extraites du CHANGELOG)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+
+      - name: Publier la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          files: |
+            dist/*.deb
+            dist/SHA256SUMS
