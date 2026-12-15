@@ -7,6 +7,9 @@ Noria — roue de lancement d'applications pour la souris (Linux / X11).
   - Bouge la souris dans la direction d'une appli, puis relâche le bouton
     -> l'appli se lance. Relâcher au centre = annuler.
 
+  - Le bouton « précédent » ouvre, lui, une roue de tes fenêtres ouvertes (comme Alt+Tab) :
+    relâche sur l'une d'elles pour y aller.
+
 Utilisation (noria --help pour la liste complète) :
   noria              démarre Noria si besoin et ouvre les réglages (lanceur du menu)
   noria --daemon     lance seulement le démon (démarrage de session)
@@ -24,6 +27,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -36,7 +40,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 APP = "noria"
 MAX_ITEMS = 12      # au-delà, les parts sont trop étroites pour être visées
 log = logging.getLogger(APP)
@@ -47,6 +51,8 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 
 DEFAULTS = {
     "button": 9,              # 9 = « suivant », 8 = « précédent »
+    "switcher": True,         # roue des fenêtres ouvertes (comme Alt+Tab) sur un second bouton
+    "switcher_button": 8,     # par défaut « précédent »
     "deadzone": 28,           # pixels au centre où relâcher = annuler
     "show_delay_ms": 120,     # la roue n'apparaît qu'après ce délai (un geste rapide marche sans la voir)
     "tap_passthrough": False, # un clic court (sans bouger) renvoie le vrai bouton « suivant »
@@ -114,8 +120,12 @@ def sanitize(cfg):
     cfg["scale"] = _num(cfg.get("scale"), d["scale"], 0.6, 1.6)
     cfg["opacity"] = _num(cfg.get("opacity"), d["opacity"], 0.3, 1.0)
     cfg["accent"] = str(cfg.get("accent") or d["accent"])
-    for key in ("tap_passthrough", "enabled", "welcomed"):
+    for key in ("tap_passthrough", "enabled", "welcomed", "switcher"):
         cfg[key] = bool(cfg.get(key, d[key]))
+    sb = int(_num(cfg.get("switcher_button"), d["switcher_button"], 1, 31, int))
+    if sb in (1, 3, 4, 5, 6, 7) or sb == cfg["button"]:        # réservé, ou déjà pris par la roue des applis
+        sb = 8 if cfg["button"] != 8 else 9
+    cfg["switcher_button"] = sb
     items = cfg.get("items")
     cfg["items"] = [dict(i) for i in items if isinstance(i, dict) and str(i.get("name", "")).strip()
                     and (i.get("desktop_id") or i.get("command"))] if isinstance(items, list) else []
@@ -233,6 +243,11 @@ def _centered_text(cr, text, max_w, size, bold=True, rgba=(1, 1, 1, 1)):
     cr.show_text(text)
 
 
+def item_pixbuf(item):
+    """Icône d'une part : pixbuf déjà prêt (icône d'une fenêtre) ou icône du thème."""
+    return item.get("pixbuf") or load_icon(item.get("icon"), 48)
+
+
 def draw_wheel(cr, items, selected, vec, progress=1.0, deadzone=28, style=None, size=None):
     """Dessine la roue centrée dans un carré de `size` pixels."""
     style = style or style_from_cfg({})
@@ -275,14 +290,14 @@ def draw_wheel(cr, items, selected, vec, progress=1.0, deadzone=28, style=None, 
 
             rm = (R_IN + R_OUT) / 2 + (5 if sel else 0)
             ix, iy = rm * math.cos(a_c), rm * math.sin(a_c)
-            pb = load_icon(item.get("icon"), 48)
+            pb = item_pixbuf(item)
             if pb is not None:
                 k = (54 if sel else 44) / 48
                 cr.save()
                 cr.translate(ix, iy)
                 cr.scale(k, k)
                 Gdk.cairo_set_source_pixbuf(cr, pb, -pb.get_width() / 2, -pb.get_height() / 2)
-                cr.paint()
+                cr.paint_with_alpha(0.5 if item.get("hidden") else 1.0)      # fenêtre réduite : estompée
                 cr.restore()
 
     # moyeu central : nom de l'appli visée + petit point dans la direction du curseur
@@ -291,7 +306,19 @@ def draw_wheel(cr, items, selected, vec, progress=1.0, deadzone=28, style=None, 
         cr.set_source_rgba(0.07, 0.08, 0.10, min(1.0, alpha + 0.04))
         cr.fill()
         if 0 <= selected < n:
-            _centered_text(cr, items[selected]["name"], 2 * (R_IN - 6) - 14, 14)
+            w_hub = 2 * (R_IN - 6) - 14
+            sub = items[selected].get("subtitle")
+            if sub:
+                cr.save()
+                cr.translate(0, -9)
+                _centered_text(cr, items[selected]["name"], w_hub, 13)
+                cr.restore()
+                cr.save()
+                cr.translate(0, 10)
+                _centered_text(cr, sub, w_hub, 10, bold=False, rgba=(1, 1, 1, 0.62))
+                cr.restore()
+            else:
+                _centered_text(cr, items[selected]["name"], w_hub, 14)
         else:
             _centered_text(cr, "annuler", 2 * (R_IN - 6) - 20, 12, bold=False, rgba=(1, 1, 1, 0.45))
         d = math.hypot(*vec)
@@ -365,9 +392,10 @@ class Overlay(Gtk.Window):
 # Accès X11 (ctypes, aucune dépendance Python à installer)
 # ----------------------------------------------------------------------------
 
-ButtonPress, ButtonRelease, MotionNotify = 4, 5, 6
+ButtonPress, ButtonRelease, MotionNotify, PropertyNotify, ClientMessage = 4, 5, 6, 28, 33
 ButtonPressMask, ButtonReleaseMask, PointerMotionMask = 1 << 2, 1 << 3, 1 << 6
-AnyModifier, GrabModeAsync = 1 << 15, 1
+PropertyChangeMask, SubstructureNotifyMask, SubstructureRedirectMask = 1 << 22, 1 << 19, 1 << 20
+AnyModifier, GrabModeAsync, AnyPropertyType = 1 << 15, 1, 0
 
 
 class XButtonEvent(ctypes.Structure):
@@ -388,9 +416,21 @@ class XMotionEvent(ctypes.Structure):
                 ("same_screen", ctypes.c_int)]
 
 
+class XPropertyEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("atom", ctypes.c_ulong),
+                ("time", ctypes.c_ulong), ("state", ctypes.c_int)]
+
+
+class XClientMessageEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+
 class XEvent(ctypes.Union):
     _fields_ = [("type", ctypes.c_int), ("xbutton", XButtonEvent), ("xmotion", XMotionEvent),
-                ("pad", ctypes.c_long * 24)]
+                ("xproperty", XPropertyEvent), ("xclient", XClientMessageEvent), ("pad", ctypes.c_long * 24)]
 
 
 _XErrorHandler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
@@ -413,6 +453,14 @@ class XConn:
         x.XSync.argtypes = [vp, i]
         x.XFlush.argtypes = [vp]
         x.XSetErrorHandler.restype, x.XSetErrorHandler.argtypes = ctypes.c_void_p, [_XErrorHandler]
+        x.XInternAtom.restype, x.XInternAtom.argtypes = ul, [vp, ctypes.c_char_p, i]
+        x.XGetWindowProperty.restype = i
+        x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, i, ul,
+                                         ctypes.POINTER(ul), ctypes.POINTER(i), ctypes.POINTER(ul),
+                                         ctypes.POINTER(ul), ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte))]
+        x.XFree.argtypes = [vp]
+        x.XSendEvent.restype, x.XSendEvent.argtypes = i, [vp, ul, i, ctypes.c_long, ctypes.POINTER(XEvent)]
+        x.XSelectInput.argtypes = [vp, ul, ctypes.c_long]
         self.dpy = x.XOpenDisplay(None)
         if not self.dpy:
             raise RuntimeError("impossible d'ouvrir l'écran X11 (DISPLAY ?)")
@@ -425,7 +473,11 @@ class XConn:
             self.xtst.XTestFakeButtonEvent.argtypes = [vp, ui, i, ul]
             self.xtst.XTestFakeMotionEvent.argtypes = [vp, i, i, i, ul]
         self._errors = 0
+        self._atoms = {}
+        # Les erreurs X (fenêtre disparue, bouton déjà capturé…) sont comptées, jamais fatales :
+        # sans ce gestionnaire, Xlib quitterait tout le programme.
         self._handler = _XErrorHandler(self._on_error)  # garder une référence !
+        x.XSetErrorHandler(self._handler)
 
     def _on_error(self, _dpy, _ev):
         self._errors += 1
@@ -434,12 +486,10 @@ class XConn:
     def grab(self, button):
         """Capture passive du bouton sur tout l'écran. False si quelqu'un d'autre l'a déjà."""
         self._errors = 0
-        old = self.x.XSetErrorHandler(self._handler)
         mask = ButtonPressMask | ButtonReleaseMask | PointerMotionMask
         self.x.XGrabButton(self.dpy, button, AnyModifier, self.root, 0, mask,
                            GrabModeAsync, GrabModeAsync, 0, 0)
         self.x.XSync(self.dpy, 0)
-        self.x.XSetErrorHandler(ctypes.cast(old, _XErrorHandler) if old else _XErrorHandler(0))
         return self._errors == 0
 
     def ungrab(self, button):
@@ -458,6 +508,204 @@ class XConn:
         self.xtst.XTestFakeButtonEvent(self.dpy, button, 1, 0)
         self.xtst.XTestFakeButtonEvent(self.dpy, button, 0, 0)
         self.x.XFlush(self.dpy)
+
+    # -- fenêtres (norme EWMH, comprise par GNOME, KDE, XFCE, Cinnamon, i3…)
+    def atom(self, name):
+        a = self._atoms.get(name)
+        if a is None:
+            a = self._atoms[name] = self.x.XInternAtom(self.dpy, name.encode(), 0)
+        return a
+
+    def watch_root(self):
+        """Demande à être prévenu quand la fenêtre active change (pour tenir l'ordre « récent d'abord »)."""
+        self.x.XSelectInput(self.dpy, self.root, PropertyChangeMask)
+        self.x.XFlush(self.dpy)
+
+    def get_prop(self, win, name):
+        """(format, nombre d'éléments, octets) d'une propriété, ou None si absente ou fenêtre disparue."""
+        typ, fmt, n, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.POINTER(ctypes.c_ubyte)()
+        self._errors = 0
+        rc = self.x.XGetWindowProperty(self.dpy, win, self.atom(name), 0, 1 << 22, 0, AnyPropertyType,
+                                       ctypes.byref(typ), ctypes.byref(fmt), ctypes.byref(n),
+                                       ctypes.byref(after), ctypes.byref(data))
+        if rc != 0 or not data:
+            return None
+        try:
+            if typ.value == 0 or self._errors:
+                return None
+            unit = ctypes.sizeof(ctypes.c_long) if fmt.value == 32 else fmt.value // 8
+            return fmt.value, n.value, ctypes.string_at(data, n.value * unit)
+        finally:
+            self.x.XFree(data)
+
+    def prop_longs(self, win, name):
+        got = self.get_prop(win, name)
+        if not got or got[0] != 32:
+            return []
+        return list(struct.unpack(f"{got[1]}{'L'}", got[2]))
+
+    def prop_text(self, win, name):
+        got = self.get_prop(win, name)
+        if not got or got[0] != 8:
+            return ""
+        return got[2].split(b"\0")[0].decode("utf-8", "replace").strip()
+
+    def active_window(self):
+        v = self.prop_longs(self.root, "_NET_ACTIVE_WINDOW")
+        return v[0] if v else 0
+
+    def stacking(self):
+        """Identifiants de toutes les fenêtres gérées, de la plus basse à la plus haute."""
+        return self.prop_longs(self.root, "_NET_CLIENT_LIST_STACKING") or self.prop_longs(self.root, "_NET_CLIENT_LIST")
+
+    def window_icon(self, win, size=48):
+        """Icône fournie par la fenêtre elle-même (_NET_WM_ICON) : pixbuf ou None."""
+        got = self.get_prop(win, "_NET_WM_ICON")
+        if not got or got[0] != 32:
+            return None
+        word = ctypes.sizeof(ctypes.c_long)
+        longs, best, i = got[2], None, 0
+        total = len(longs) // word
+        while i + 2 <= total:
+            w, h = struct.unpack_from("LL", longs, i * word)
+            if w <= 0 or h <= 0 or i + 2 + w * h > total:
+                break
+            # on garde la plus petite icône d'au moins `size` pixels, à défaut la plus grande disponible
+            if best is None or (best[0] < size and w > best[0]) or (size <= w < best[0]):
+                best = (w, h, i + 2)
+            i += 2 + w * h
+        if not best:
+            return None
+        w, h, off = best
+        raw = longs[off * word:(off + w * h) * word]
+        out = bytearray(w * h * 4)
+        out[0::4], out[1::4], out[2::4], out[3::4] = raw[2::word], raw[1::word], raw[0::word], raw[3::word]
+        pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(out)), GdkPixbuf.Colorspace.RGB, True, 8,
+                                             w, h, w * 4)
+        return pb.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR) if (w, h) != (size, size) else pb
+
+    def windows(self):
+        """Fenêtres qu'un Alt+Tab proposerait, de la plus basse à la plus haute (pile des fenêtres)."""
+        names = {self.atom(n): n for n in NOT_SWITCHABLE | {SKIP_TASKBAR, HIDDEN}}
+        out = []
+        for w in self.stacking():
+            types = {names[a] for a in self.prop_longs(w, "_NET_WM_WINDOW_TYPE") if a in names}
+            states = {names[a] for a in self.prop_longs(w, "_NET_WM_STATE") if a in names}
+            if not is_switchable(types, states):
+                continue
+            cls = [c.decode("utf-8", "replace") for c in (self.get_prop(w, "WM_CLASS") or (0, 0, b""))[2].split(b"\0") if c]
+            out.append({"id": w, "inst": cls[0] if cls else "", "cls": cls[1] if len(cls) > 1 else (cls[0] if cls else ""),
+                        "title": self.prop_text(w, "_NET_WM_NAME") or self.prop_text(w, "WM_NAME"),
+                        "app_id": self.prop_text(w, "_GTK_APPLICATION_ID"), "hidden": HIDDEN in states})
+        return out
+
+    def activate(self, win):
+        """Met la fenêtre au premier plan (la sort de la réduction, change de bureau si besoin)."""
+        ev = XEvent()
+        ev.xclient.type = ClientMessage
+        ev.xclient.window = win
+        ev.xclient.message_type = self.atom("_NET_ACTIVE_WINDOW")
+        ev.xclient.format = 32
+        ev.xclient.data[0] = 2          # « demandé par un sélecteur de fenêtres » : jamais refusé par anti-vol de focus
+        ev.xclient.data[1] = 0          # CurrentTime
+        ev.xclient.data[2] = 0
+        self.x.XSendEvent(self.dpy, self.root, 0, SubstructureRedirectMask | SubstructureNotifyMask, ctypes.byref(ev))
+        self.x.XFlush(self.dpy)
+
+
+# ----------------------------------------------------------------------------
+# Roue des fenêtres : quelles fenêtres, dans quel ordre, avec quelle icône
+# ----------------------------------------------------------------------------
+
+SKIP_TASKBAR = "_NET_WM_STATE_SKIP_TASKBAR"
+HIDDEN = "_NET_WM_STATE_HIDDEN"
+NOT_SWITCHABLE = {f"_NET_WM_WINDOW_TYPE_{t}" for t in (
+    "DESKTOP", "DOCK", "SPLASH", "MENU", "DROPDOWN_MENU", "POPUP_MENU", "TOOLTIP", "NOTIFICATION",
+    "COMBO", "DND", "TOOLBAR")}
+
+
+def is_switchable(types, states):
+    """Une vraie fenêtre d'appli (pas le bureau, un tableau de bord, une bulle…), visible dans la barre des tâches."""
+    return not (set(types) & NOT_SWITCHABLE) and SKIP_TASKBAR not in states
+
+
+def order_windows(wins, mru, active):
+    """Fenêtres de la roue : la plus récemment utilisée d'abord, sans la fenêtre actuelle.
+    `wins` est dans l'ordre de la pile (basse -> haute) ; `mru` = identifiants, récents d'abord.
+    La première part est donc « la fenêtre d'avant » : un petit geste vers le haut fait un aller-retour."""
+    rank = {w: i for i, w in enumerate(mru)}
+    far = len(mru) + 1
+    keyed = [(rank.get(w["id"], far), -pos, w) for pos, w in enumerate(wins) if w["id"] != active]
+    return [w for _r, _p, w in sorted(keyed, key=lambda t: (t[0], t[1]))]
+
+
+def build_app_index():
+    """Index des applis installées pour retrouver la fiche (nom, icône) d'une fenêtre."""
+    strong, weak = {}, {}
+    for info in Gio.AppInfo.get_all():
+        if not isinstance(info, Gio.DesktopAppInfo):
+            continue
+        did = (info.get_id() or "")
+        stem = did[:-8] if did.endswith(".desktop") else did
+        wm = info.get_startup_wm_class()
+        for key in (wm, stem):
+            if key:
+                strong.setdefault(key.lower(), info)
+        if info.get_nodisplay():
+            continue
+        exe = os.path.basename(info.get_executable() or "")
+        for key in (info.get_name(), stem.split(".")[-1], exe):
+            if key:
+                weak.setdefault(key.lower(), info)
+    return strong, weak
+
+
+def match_app(index, win):
+    """DesktopAppInfo correspondant à la fenêtre, ou None."""
+    strong, weak = index
+    keys = [k.lower() for k in (win.get("app_id"), win.get("cls"), win.get("inst")) if k]
+    for table in (strong, weak):
+        for k in keys:
+            if k in table:
+                return table[k]
+    return None
+
+
+def pretty_class(cls):
+    """« com.discordapp.Discord » -> « Discord », « Dofus.x64 » -> « Dofus.x64 »."""
+    parts = cls.split(".")
+    if len(parts) >= 3 and parts[0].lower() in ("com", "org", "net", "io", "fr", "de", "app", "dev"):
+        cls = parts[-1]
+    cls = cls.replace("-", " ").replace("_", " ").strip()
+    return cls[:1].upper() + cls[1:] if cls else "Fenêtre"
+
+
+def shorten(text, n=26):
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def window_item(win, index, xconn=None):
+    """Part de la roue pour une fenêtre : nom de l'appli, titre en sous-titre, icône."""
+    info = match_app(index, win)
+    item = {"name": info.get_display_name() if info else pretty_class(win.get("cls") or win.get("inst") or ""),
+            "subtitle": shorten(win.get("title", "")), "window": win["id"], "hidden": bool(win.get("hidden")),
+            "icon": icon_to_str(info.get_icon()) if info else "application-x-executable"}
+    if not info and xconn is not None:
+        try:
+            pb = xconn.window_icon(win["id"])
+        except (ValueError, GLib.Error, struct.error):
+            pb = None
+        if pb:
+            item["pixbuf"] = pb
+        else:
+            theme = Gtk.IconTheme.get_default()
+            for guess in (win.get("cls"), win.get("inst")):
+                if guess and theme.has_icon(guess.lower()):
+                    item["icon"] = guess.lower()
+                    break
+    return item
 
 
 # ----------------------------------------------------------------------------
@@ -669,43 +917,79 @@ class Daemon:
         self.x = XConn()
         self.overlay = Overlay()
         self.active = False
+        self.mode = "launcher"         # roue en cours : "launcher" (applis) ou "switcher" (fenêtres)
+        self.items = []                # parts de la roue en cours
+        self.active_btn = 0            # bouton qui tient la roue
         self.origin = (0, 0)
         self.selected = -1
         self._last_pos = (0, 0)
         self.t_press = 0.0
         self.show_id = 0
         self.scale = self.overlay.get_scale_factor() or 1
-        self.button = int(self.cfg["button"])
-        self.enabled = bool(self.cfg["enabled"])
-        self.grabbed = False
-        self._warned = None            # bouton pour lequel on a déjà prévenu d'un conflit
+        self.enabled = True
+        self.grabbed = set()           # boutons réellement capturés
+        self.kinds = {}                # bouton -> "launcher" | "switcher" (ceux qu'on veut capturer)
+        self._warned = set()           # boutons pour lesquels on a déjà prévenu d'un conflit
+        self._read_cfg()
+        self.atom_active = self.x.atom("_NET_ACTIVE_WINDOW")
+        self.mru = list(reversed(self.x.stacking()))   # fenêtres, la plus récemment utilisée d'abord
+        self.x.watch_root()
+        self._track_active()
         GLib.io_add_watch(self.x.fd, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN, self._on_x)
         GLib.timeout_add_seconds(2, self._tick)
         self._apply_grab()
-        log.info("démarré (v%s) — bouton %s, %d applis, %s", VERSION, self.button,
-                 len(self.cfg["items"]), "actif" if self.grabbed else "en pause ou en erreur")
+        log.info("démarré (v%s) — bouton %s, %d applis, fenêtres : %s, %s", VERSION, self.button,
+                 len(self.cfg["items"]), f"bouton {self.switcher_button}" if self.switcher else "désactivé",
+                 "actif" if self.grabbed else "en pause ou en erreur")
+
+    def _read_cfg(self):
+        self.enabled = bool(self.cfg["enabled"])
+        self.button = int(self.cfg["button"])
+        self.switcher = bool(self.cfg["switcher"])
+        self.switcher_button = int(self.cfg["switcher_button"])
+        self.kinds = {}
+        if self.enabled:
+            self.kinds[self.button] = "launcher"
+            if self.switcher:
+                self.kinds[self.switcher_button] = "switcher"
+
+    def _track_active(self):
+        """Tient à jour l'ordre « le plus récent d'abord » à chaque changement de fenêtre active."""
+        w = self.x.active_window()
+        if w:
+            if w in self.mru:
+                self.mru.remove(w)
+            self.mru.insert(0, w)
+            del self.mru[200:]
 
     # -- capture du bouton selon l'état voulu
     def _apply_grab(self):
-        if self.enabled and not self.grabbed:
-            if self.x.grab(self.button):
-                self.grabbed = True
-                self._warned = None
-                write_status("running", button=self.button, items=len(self.cfg["items"]))
+        """Fait correspondre les boutons capturés à ceux que la config demande, et publie l'état."""
+        for b in list(self.grabbed):
+            if b not in self.kinds:
+                self.x.ungrab(b)
+                self.grabbed.discard(b)
+        failed = {}
+        for b in self.kinds:
+            if b in self.grabbed:
+                continue
+            if self.x.grab(b):
+                self.grabbed.add(b)
             else:
-                msg = f"Le bouton {self.button} est déjà utilisé par un autre programme."
-                write_status("error", button=self.button, error=msg)
-                if self._warned != self.button:
-                    self._warned = self.button
-                    log.error(msg)
-                    notify("Noria : bouton indisponible", msg + " Choisis-en un autre dans les réglages.")
-        elif not self.enabled and self.grabbed:
-            self.x.ungrab(self.button)
-            self.grabbed = False
-            write_status("paused", button=self.button)
-            log.info("mis en pause")
-        elif not self.enabled:
-            write_status("paused", button=self.button)
+                failed[b] = f"Le bouton {b} est déjà utilisé par un autre programme."
+                if b not in self._warned:
+                    self._warned.add(b)
+                    log.error(failed[b])
+                    notify("Noria : bouton indisponible", failed[b] + " Choisis-en un autre dans les réglages.")
+        self._warned &= set(failed)                  # un conflit résolu pourra être signalé de nouveau
+        extra = {"switcher_button": self.switcher_button if self.switcher else None}
+        if not self.enabled:
+            write_status("paused", button=self.button, **extra)
+        elif self.button in failed:
+            write_status("error", button=self.button, error=failed[self.button], **extra)
+        else:
+            write_status("running", button=self.button, items=len(self.cfg["items"]),
+                         switcher_error=failed.get(self.switcher_button), **extra)
 
     # -- vérifications périodiques : mise à jour du programme, config à chaud
     def _tick(self):
@@ -715,22 +999,20 @@ class Daemon:
         if sig != self.script_sig and sig is not None:
             log.info("nouvelle version détectée, redémarrage")
             args = ["--daemon"] + [a for a in sys.argv[1:] if a != "--daemon"]
-            self.x.ungrab(self.button)
+            for b in self.grabbed:
+                self.x.ungrab(b)
             os.execv(sys.executable, [sys.executable, SCRIPT] + args)
         sig = _file_sig(CONFIG_FILE)
         if sig != self.cfg_sig:
             self.cfg_sig = sig
             self.cfg = load_config()
-            self.enabled = bool(self.cfg["enabled"])
-            new = int(self.cfg["button"])
-            if new != self.button:
-                if self.grabbed:
-                    self.x.ungrab(self.button)
-                    self.grabbed = False
-                self.button = new
+            was_enabled = self.enabled
+            self._read_cfg()
             self._apply_grab()
+            if was_enabled and not self.enabled:
+                log.info("mis en pause")
             log.info("config rechargée (%d applis)", len(self.cfg["items"]))
-        elif self.enabled and not self.grabbed:
+        elif set(self.kinds) - self.grabbed:
             self._apply_grab()          # conflit de bouton : on réessaie discrètement
         return True
 
@@ -740,15 +1022,33 @@ class Daemon:
         while self.x.pending():
             self.x.next_event(ev)
             t = ev.type
-            if t == ButtonPress and ev.xbutton.button == self.button and not self.active:
-                self._press(ev.xbutton.x_root, ev.xbutton.y_root)
-            elif t == ButtonRelease and ev.xbutton.button == self.button and self.active:
+            if t == ButtonPress and not self.active and ev.xbutton.button in self.grabbed:
+                self._press(ev.xbutton.x_root, ev.xbutton.y_root, ev.xbutton.button)
+            elif t == ButtonRelease and self.active and ev.xbutton.button == self.active_btn:
                 self._release()
             elif t == MotionNotify and self.active:
                 self._motion(ev.xmotion.x_root, ev.xmotion.y_root)
+            elif t == PropertyNotify and ev.xproperty.atom == self.atom_active:
+                self._track_active()
         return True
 
-    def _press(self, x, y):
+    def _window_items(self):
+        """Parts de la roue des fenêtres : instantané pris au moment de l'appui."""
+        wins = order_windows(self.x.windows(), self.mru, self.x.active_window())
+        index = build_app_index()
+        return [window_item(w, index, self.x) for w in wins[:MAX_ITEMS]]
+
+    def _press(self, x, y, button):
+        self.mode = self.kinds.get(button, "launcher")
+        self.active_btn = button
+        if self.mode == "switcher":
+            try:
+                self.items = self._window_items()
+            except Exception:  # noqa: BLE001 — une fenêtre qui disparaît ne doit jamais planter le démon
+                log.exception("lecture des fenêtres impossible")
+                self.items = []
+        else:
+            self.items = self.cfg["items"]
         self.active = True
         self.origin = (x, y)
         self._last_pos = self.origin
@@ -762,8 +1062,8 @@ class Daemon:
 
     def _show(self):
         self.show_id = 0
-        if self.active and self.cfg["items"]:
-            self.overlay.popup(*self.origin, self.cfg["items"], int(self.cfg["deadzone"]), style_from_cfg(self.cfg))
+        if self.active and self.items:
+            self.overlay.popup(*self.origin, self.items, int(self.cfg["deadzone"]), style_from_cfg(self.cfg))
             self.overlay.update(self.selected, self._vec(self._last_pos))
         return False
 
@@ -773,7 +1073,7 @@ class Daemon:
     def _motion(self, x, y):
         self._last_pos = (x, y)
         vec = self._vec((x, y))
-        self.selected = pick_index(vec[0], vec[1], len(self.cfg["items"]), int(self.cfg["deadzone"]))
+        self.selected = pick_index(vec[0], vec[1], len(self.items), int(self.cfg["deadzone"]))
         if self.overlay.get_visible():
             self.overlay.update(self.selected, vec)
 
@@ -784,10 +1084,15 @@ class Daemon:
             self.show_id = 0
         self.overlay.hide()
         self._last_pos = self.origin
-        items = self.cfg["items"]
+        items, btn = self.items, self.active_btn
         if 0 <= self.selected < len(items):
             item = items[self.selected]
-            if self.dry:
+            if self.mode == "switcher":
+                if self.dry:
+                    print(f"ACTIVATE {item['name']} | {item.get('subtitle', '')}", flush=True)
+                else:
+                    self.x.activate(item["window"])
+            elif self.dry:
                 print(f"LAUNCH {item['name']}", flush=True)
             elif not launch(item):
                 notify("Noria : impossible de lancer « %s »" % item["name"],
@@ -795,18 +1100,19 @@ class Daemon:
         else:
             short = time.monotonic() - self.t_press < 0.3
             if short and self.cfg.get("tap_passthrough") and self.x.xtst:
-                self._replay_click()
+                self._replay_click(btn)
                 if self.dry:
                     print("TAP", flush=True)
             elif self.dry:
                 print("CANCEL", flush=True)
         self.selected = -1
+        self.items = []
 
-    def _replay_click(self):
+    def _replay_click(self, button):
         # on lâche la capture le temps d'envoyer un vrai clic, puis on la reprend
-        self.x.ungrab(self.button)
-        self.x.fake_click(self.button)
-        GLib.timeout_add(120, lambda: (self.x.grab(self.button), False)[1])
+        self.x.ungrab(button)
+        self.x.fake_click(button)
+        GLib.timeout_add(120, lambda: (self.x.grab(button), False)[1])
 
 
 def run_daemon(dry_run=False):
@@ -843,7 +1149,7 @@ def button_name(n):
     return {2: "molette (clic du milieu)", 8: "« précédent »", 9: "« suivant »"}.get(n, "bouton supplémentaire")
 
 
-PREVIEW = 440
+PREVIEW = 320
 
 
 class Preview(Gtk.DrawingArea):
@@ -930,7 +1236,11 @@ class Settings(Gtk.ApplicationWindow):
         self.cfg = load_config()
         self.sel = 0 if self.cfg["items"] else -1
         self._save_id = 0
-        self.set_default_size(960, 700)
+        try:                                            # tient sur les petits écrans (portables 768 px)
+            work = Gdk.Display.get_default().get_primary_monitor().get_workarea().height
+        except (AttributeError, TypeError):
+            work = 900
+        self.set_default_size(980, max(480, min(800, work - 70)))
         self.set_icon_name("noria")
         self._dead = False
 
@@ -981,8 +1291,12 @@ class Settings(Gtk.ApplicationWindow):
             left.pack_start(b, False, False, 0)
 
         # ---- colonne de droite : aperçu + apparence + options
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        root.pack_start(right, False, False, 0)
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_right=4)
+        rscroll = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.NONE)
+        rscroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)    # défile seulement si l'écran est trop petit
+        rscroll.set_propagate_natural_width(True)
+        rscroll.add(right)
+        root.pack_start(rscroll, False, False, 0)
         self.preview = Preview(self)
         right.pack_start(self.preview, False, False, 0)
         hint = Gtk.Label(label="Glisse une part sur une autre pour échanger leurs places.", xalign=0.5)
@@ -1026,6 +1340,25 @@ class Settings(Gtk.ApplicationWindow):
         b_change.connect("clicked", self.on_change_button)
         btn_box.pack_start(b_change, False, False, 0)
         add_row("Bouton de la souris", btn_box)
+
+        self.sw_check = Gtk.CheckButton(label="Roue des fenêtres ouvertes (comme Alt+Tab)")
+        self.sw_check.set_active(bool(self.cfg.get("switcher", True)))
+        self.sw_check.connect("toggled", self._on_switcher_toggled)
+        grid.attach(self.sw_check, 0, r, 2, 1)
+        r += 1
+        sw_box = Gtk.Box(spacing=8)
+        self.sw_label = Gtk.Label(xalign=0)
+        sw_box.pack_start(self.sw_label, True, True, 0)
+        self.sw_change = Gtk.Button(label="Changer…")
+        self.sw_change.connect("clicked", lambda b: self.on_change_button(b, "switcher_button"))
+        sw_box.pack_start(self.sw_change, False, False, 0)
+        add_row("Bouton des fenêtres", sw_box)
+        self.sw_hint = Gtk.Label(label="Reste appuyé : tes fenêtres ouvertes s'affichent, la plus récente en haut. "
+                                       "Relâche sur l'une d'elles pour y aller.",
+                                 xalign=0, wrap=True, max_width_chars=50)
+        self.sw_hint.get_style_context().add_class("dim-label")
+        grid.attach(self.sw_hint, 0, r, 2, 1)
+        r += 1
         self._update_btn_label()
 
         self.chk = Gtk.CheckButton(label="Un clic bref (sans bouger) garde l'action normale du bouton")
@@ -1262,16 +1595,27 @@ class Settings(Gtk.ApplicationWindow):
     # ---- bouton de la souris
     def _update_btn_label(self):
         self.btn_label.set_text(f"Bouton {int(self.cfg['button'])} — {button_name(int(self.cfg['button']))}")
+        sb = int(self.cfg["switcher_button"])
+        self.sw_label.set_text(f"Bouton {sb} — {button_name(sb)}")
+        on = bool(self.cfg.get("switcher", True))
+        for w in (self.sw_label, self.sw_change, self.sw_hint):
+            w.set_sensitive(on)
 
-    def on_change_button(self, _b):
-        dlg = Gtk.Dialog(title="Choisir le bouton de la souris", transient_for=self, modal=True)
+    def _on_switcher_toggled(self, chk):
+        self.set_opt("switcher", chk.get_active())
+        self._update_btn_label()
+
+    def on_change_button(self, _b, key="button"):
+        other = "switcher_button" if key == "button" else "button"
+        what = "des applis" if key == "button" else "des fenêtres"
+        dlg = Gtk.Dialog(title=f"Choisir le bouton de la roue {what}", transient_for=self, modal=True)
         dlg.add_buttons("Annuler", Gtk.ResponseType.CANCEL, "Utiliser ce bouton", Gtk.ResponseType.OK)
         area = dlg.get_content_area()
         area.set_spacing(10)
         area.set_border_width(14)
         msg = Gtk.Label(xalign=0, wrap=True, max_width_chars=46)
         area.pack_start(msg, False, False, 0)
-        choice = {"n": int(self.cfg["button"])}
+        choice = {"n": int(self.cfg[key])}
         combo = Gtk.ComboBoxText()
         numbers = sorted({2, 8, 9, 10, 11, 12, 13, 14, 15, choice["n"]})
         for n in numbers:
@@ -1339,8 +1683,15 @@ class Settings(Gtk.ApplicationWindow):
             proc.terminate()
             proc.wait()
         dlg.destroy()
-        if ok and choice["n"] != int(self.cfg["button"]):
-            self.set_opt("button", choice["n"])
+        if ok and choice["n"] == int(self.cfg[other]):
+            d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                                  buttons=Gtk.ButtonsType.OK, text="Ce bouton est déjà pris",
+                                  secondary_text="Il sert à l'autre roue (applis ou fenêtres). "
+                                                 "Choisis un bouton différent pour chacune.")
+            d.run()
+            d.destroy()
+        elif ok and choice["n"] != int(self.cfg[key]):
+            self.set_opt(key, choice["n"])
             self._update_btn_label()
 
     # ---- état du démon
@@ -1362,6 +1713,10 @@ class Settings(Gtk.ApplicationWindow):
         else:
             text, color = (f"En marche — bouton {st.get('button', self.cfg['button'])} "
                            f"({button_name(int(st.get('button', self.cfg['button'])))})."), "#2ec27e"
+            if st.get("switcher_error"):
+                text += " ⚠ Fenêtres : " + st["switcher_error"]
+            elif st.get("switcher_button"):
+                text += f" Fenêtres : bouton {st['switcher_button']}."
         self.status_lbl.set_markup(f'<span foreground="{color}">{GLib.markup_escape_text(text)}</span>')
         return True
 
@@ -1393,6 +1748,8 @@ class Settings(Gtk.ApplicationWindow):
             "<b>2.</b>  La roue apparaît : bouge la souris vers l'appli voulue.\n"
             "<b>3.</b>  Relâche : elle se lance. Relâcher au centre annule.\n\n"
             "Avec l'habitude, un geste rapide suffit : pas besoin d'attendre que la roue s'affiche.\n\n"
+            "Le bouton <b>« précédent »</b> ouvre, lui, la roue de tes <b>fenêtres ouvertes</b> (comme Alt+Tab) : "
+            "la plus récente est en haut, relâche sur l'une d'elles pour y aller.\n\n"
             "Ici, tu choisis les applis, tu les glisses à la bonne place et tu règles l'apparence.\n"
             "Si ton bouton n'est pas le bon, utilise « Changer… » à côté de « Bouton de la souris ».")
         a.pack_start(steps, False, False, 0)
@@ -1441,7 +1798,32 @@ def print_status():
             print("Erreur :", st["error"])
     cfg = load_config()
     print(f"Bouton : {cfg['button']} ({button_name(int(cfg['button']))}) — {len(cfg['items'])} applis")
+    sb = int(cfg["switcher_button"])
+    print(f"Fenêtres : bouton {sb} ({button_name(sb)})" if cfg["switcher"] else "Fenêtres : désactivées")
     print(f"Config : {CONFIG_FILE}\nJournal : {LOG_FILE}")
+    return 0
+
+
+def print_windows():
+    """Liste les fenêtres comme la roue les verrait (utile pour comprendre ce qui s'y affiche)."""
+    problem = session_problem()
+    if problem:
+        print("Problème :", problem)
+        return 2
+    try:
+        x = XConn()
+    except RuntimeError as e:
+        print("Impossible :", e)
+        return 2
+    active, index = x.active_window(), build_app_index()
+    wins = x.windows()
+    if not wins:
+        print("Aucune fenêtre.")
+    for w in reversed(wins):                 # de la plus haute à la plus basse
+        it = window_item(w, index, x)
+        print(f"{'►' if w['id'] == active else ' '} {it['name']:<26} {it['subtitle']}"
+              f"{'  (réduite)' if it['hidden'] else ''}")
+    print("\n► = fenêtre actuelle (absente de la roue).")
     return 0
 
 
@@ -1468,6 +1850,7 @@ def main():
     ap.add_argument("--settings", action="store_true", help="ouvre seulement la fenêtre de réglages")
     ap.add_argument("--status", action="store_true", help="affiche l'état de Noria")
     ap.add_argument("--stop", action="store_true", help="arrête le démon")
+    ap.add_argument("--windows", action="store_true", help="liste les fenêtres que la roue des fenêtres proposerait")
     ap.add_argument("--version", action="store_true", help="affiche la version")
     ap.add_argument("--dry-run", action="store_true", help="démon de test : affiche au lieu de lancer les applis")
     ap.add_argument("--snapshot", nargs="+", metavar=("FICHIER.png", "INDEX"),
@@ -1481,6 +1864,8 @@ def main():
         return print_status()
     if args.stop:
         return stop_daemon_cli()
+    if args.windows:
+        return print_windows()
 
     if args.snapshot:
         cfg = load_config()

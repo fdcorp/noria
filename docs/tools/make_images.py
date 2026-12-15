@@ -128,8 +128,8 @@ def text(cr, s, x, y, size, rgba=(1, 1, 1, 1), bold=False, anchor="l"):
     return ext.width
 
 
-def hud_pill(cr, x, y, on, size=15):
-    label = "bouton « suivant » maintenu" if on else "bouton « suivant » relâché"
+def hud_pill(cr, x, y, on, size=15, name="suivant"):
+    label = f"bouton « {name} » maintenu" if on else f"bouton « {name} » relâché"
     cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
     cr.set_font_size(size)
     tw = cr.text_extents(label).width
@@ -333,6 +333,158 @@ def make_styles():
     s.write_to_png(str(OUT / "styles.png"))
 
 
+# ---------------------------------------------------------------- roue des fenêtres (bouton « précédent »)
+
+# (indice dans ITEMS, titre de la fenêtre, réduite ?, position/taille relatives)
+DESK = [(0, "Documentation — Mozilla Firefox", False, (0.04, 0.19, 0.40, 0.40)),
+        (2, "fd@zorin: ~/projets", False, (0.56, 0.08, 0.38, 0.40)),
+        (1, "Téléchargements", False, (0.10, 0.56, 0.36, 0.36)),
+        (3, "notes.txt", False, (0.52, 0.50, 0.40, 0.42)),
+        (4, "Calculatrice", True, (0.40, 0.28, 0.22, 0.36))]
+TINT = [(0.95, 0.45, 0.25), (0.25, 0.30, 0.38), (0.35, 0.60, 0.95), (0.95, 0.80, 0.30), (0.5, 0.5, 0.55)]
+
+
+def desk_window(cr, W, H, k, front):
+    i, title, hidden, (fx, fy, fw, fh) = DESK[k]
+    if hidden and not front:      # une fenêtre réduite n'apparaît qu'une fois activée
+        return
+    X, Y, w, h = W * fx, H * fy, W * fw, H * fh
+    rounded(cr, X + 3, Y + 7, w, h, 10)
+    cr.set_source_rgba(0, 0, 0, 0.35 if front else 0.2)
+    cr.fill()
+    rounded(cr, X, Y, w, h, 10)
+    cr.set_source_rgba(0.13, 0.145, 0.19, 1)
+    cr.fill_preserve()
+    cr.set_source_rgba(*noria.style_from_cfg({})["accent"], 0.95) if front else cr.set_source_rgba(1, 1, 1, 0.10)
+    cr.set_line_width(2 if front else 1)
+    cr.stroke()
+    rounded(cr, X, Y, w, 26, 10)
+    cr.set_source_rgba(*TINT[k], 0.30 if front else 0.16)
+    cr.fill()
+    pb = noria.load_icon(ITEMS[i]["icon"], 48)
+    if pb:
+        cr.save()
+        cr.translate(X + 8, Y + 4)
+        cr.scale(18 / 48, 18 / 48)
+        Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+        cr.paint()
+        cr.restore()
+    text(cr, title, X + 32, Y + 18, 12, (1, 1, 1, 0.9 if front else 0.55))
+    for r in range(4):
+        rounded(cr, X + 14, Y + 42 + r * 18, w * (0.8 - 0.13 * r), 7, 3.5)
+        cr.set_source_rgba(1, 1, 1, 0.09 if front else 0.05)
+        cr.fill()
+
+
+def win_items(mru):
+    """Parts de la roue des fenêtres, dans l'ordre : la fenêtre d'avant d'abord, sans la fenêtre actuelle."""
+    out = []
+    for k in mru[1:]:
+        i, title, hidden, _g = DESK[k]
+        out.append({"name": ITEMS[i]["name"], "icon": ITEMS[i]["icon"], "subtitle": noria.shorten(title),
+                    "hidden": hidden, "window": k})
+    return out
+
+
+def windows_scene(w, h, *, mru, origin, cur, down, wheel_p, selected, style=None, variant=1, hud=True):
+    style = style or noria.style_from_cfg({"scale": 0.8})
+    s, cr = new_surface(w, h)
+    background(cr, w, h, variant)
+    for k in reversed(mru):                     # la fenêtre actuelle est dessinée en dernier = devant
+        desk_window(cr, w, h, k, front=(k == mru[0]))
+    items = win_items(mru)
+    size = noria.wheel_px(style)
+    if wheel_p > 0:
+        cr.save()
+        cr.translate(origin[0] - size / 2, origin[1] - size / 2)
+        vec = (cur[0] - origin[0], cur[1] - origin[1])
+        noria.draw_wheel(cr, items, selected, vec, wheel_p, 28 * style["scale"], style, size)
+        cr.restore()
+    cursor(cr, *cur)
+    if hud:
+        hud_pill(cr, 18, 16, down, name="précédent")
+    return s
+
+
+def make_windows_gif():
+    W, H, FPS = 640, 360, 20
+    origin = (W / 2, H / 2)
+    style = noria.style_from_cfg({"scale": 0.8})
+    mru = [0, 1, 2, 3, 4]                       # indices dans DESK, le plus récent d'abord
+    gestures = [0, 1, 3]                        # parts visées (0 = la fenêtre d'avant)
+    per, frames = 3.4, []
+    for f in range(int(per * len(gestures) * FPS)):
+        t = f / FPS
+        gi = min(int(t // per), len(gestures) - 1)
+        lt = t - gi * per
+        # l'état « mru » évolue : chaque geste amène la fenêtre visée devant
+        cur_mru = list(mru)
+        for g in gestures[:gi]:
+            cur_mru.insert(0, cur_mru.pop(1 + g))
+        n = len(cur_mru) - 1
+        sl = gestures[gi]
+        a = sl * 2 * math.pi / n
+        tgt = (origin[0] + math.sin(a) * (112 * style["scale"] + 18), origin[1] - math.cos(a) * (112 * style["scale"] + 18))
+        cur, down, wp, sel = origin, False, 0.0, -1
+        shown_mru = cur_mru
+        if lt < 0.45:
+            pass
+        elif lt < 2.1:
+            down = True
+            wp = ease((lt - 0.45) / 0.2)
+            m = ease((lt - 0.9) / 0.55)
+            cur = (origin[0] + (tgt[0] - origin[0]) * m, origin[1] + (tgt[1] - origin[1]) * m)
+            sel = noria.pick_index(cur[0] - origin[0], cur[1] - origin[1], n, 28 * style["scale"])
+        else:
+            cur = tgt
+            wp = 1 - ease((lt - 2.1) / 0.14)
+            sel = sl
+            shown_mru = list(cur_mru)
+            shown_mru.insert(0, shown_mru.pop(1 + sl))       # la fenêtre visée passe devant
+            if lt > 2.8:
+                m = ease((lt - 2.8) / 0.55)
+                cur = (tgt[0] + (origin[0] - tgt[0]) * m, tgt[1] + (origin[1] - tgt[1]) * m)
+        s = windows_scene(W, H, mru=shown_mru, origin=origin, cur=cur, down=down, wheel_p=wp, selected=sel, style=style)
+        frames.append(to_pil(s))
+    pal = [f.quantize(colors=112, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
+    pal[0].save(OUT / "demo-fenetres.gif", save_all=True, append_images=pal[1:], duration=int(1000 / FPS),
+                loop=0, optimize=True, disposal=1)
+
+
+def make_two_wheels():
+    PW, PH, M = 700, 400, 24
+    W, H = 2 * PW + 3 * M, PH + 2 * M + 96
+    s, cr = new_surface(W, H)
+    rounded(cr, 0, 0, W, H, 22)
+    cr.set_source_rgb(0.085, 0.095, 0.13)
+    cr.fill()
+    style = noria.style_from_cfg({"scale": 0.86})
+    origin = (PW / 2, PH / 2 + 6)
+    # gauche : roue des applis
+    a = 2 * 2 * math.pi / len(ITEMS)
+    cur = (origin[0] + math.sin(a) * 122, origin[1] - math.cos(a) * 122)
+    left = scene(PW, PH, origin=origin, cur=cur, down=True, wheel_p=1.0, selected=2, style=style, variant=0, hud=True)
+    # droite : roue des fenêtres
+    mru = [0, 1, 2, 3, 4]
+    n = len(mru) - 1
+    a = 1 * 2 * math.pi / n
+    cur2 = (origin[0] + math.sin(a) * 122, origin[1] - math.cos(a) * 122)
+    right = windows_scene(PW, PH, mru=mru, origin=origin, cur=cur2, down=True, wheel_p=1.0, selected=1, style=style)
+    caps = [("Bouton « suivant »", "ta roue d'applis : lance ce que tu veux"),
+            ("Bouton « précédent »", "ta roue de fenêtres : saute de l'une à l'autre")]
+    for i, (sc, (head, sub)) in enumerate(zip((left, right), caps)):
+        x = M + i * (PW + M)
+        cr.save()
+        rounded(cr, x, M, PW, PH, 14)
+        cr.clip()
+        cr.set_source_surface(sc, x, M)
+        cr.paint()
+        cr.restore()
+        text(cr, head, x + PW / 2, M + PH + 44, 28, (1, 1, 1, 1), bold=True, anchor="c")
+        text(cr, sub, x + PW / 2, M + PH + 78, 19, (1, 1, 1, 0.66), anchor="c")
+    s.write_to_png(str(OUT / "deux-roues.png"))
+
+
 # ---------------------------------------------------------------- bannière et aperçu social
 
 def make_banner(name, W, H, k):
@@ -371,5 +523,7 @@ if __name__ == "__main__":
     make_steps()
     make_styles()
     make_gif()
+    make_windows_gif()
+    make_two_wheels()
     for p in sorted(OUT.glob("*")):
         print(f"{p.name:22s} {p.stat().st_size / 1024:7.0f} Ko")
