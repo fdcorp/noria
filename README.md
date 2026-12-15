@@ -15,6 +15,7 @@
 **Noria** transforme un bouton latéral de ta souris, celui de « page suivante » que presque personne n'utilise,
 en lanceur d'applications. Tu restes appuyé, une roue apparaît autour du curseur, tu bouges vers l'appli voulue,
 tu relâches : elle se lance.
+Et le bouton « précédent » devient un **Alt+Tab en roue** : tes fenêtres ouvertes autour du curseur, un geste pour sauter de l'une à l'autre.
 
 <p align="center">
   <img src="docs/img/demo.gif" alt="Démonstration : on maintient le bouton, la roue apparaît, on vise une appli, on relâche et elle se lance" width="640">
@@ -29,11 +30,29 @@ tu relâches : elle se lance.
 Relâcher au centre de la roue annule. Avec un peu d'habitude, le geste devient un réflexe :
 **la roue n'a même pas besoin de s'afficher**, un mouvement rapide dans la bonne direction suffit.
 
+## Une deuxième roue : tes fenêtres
+
+Le bouton « précédent » ouvre la roue de **toutes tes fenêtres ouvertes**, comme Alt+Tab mais d'un seul coup d'œil.
+
+<p align="center">
+  <img src="docs/img/demo-fenetres.gif" alt="Démonstration : la roue des fenêtres, on vise une fenêtre, on relâche et elle passe devant" width="640">
+</p>
+
+- **La plus récente en haut** : un petit geste vers le haut te ramène à la fenêtre d'avant, et un autre te rend la suivante. Un aller-retour entre deux fenêtres, sans réfléchir.
+- **Le titre de la fenêtre** survolée s'affiche au centre : plusieurs fenêtres de la même appli restent faciles à distinguer.
+- **Les fenêtres réduites** sont dans la roue (icône estompée) et se rouvrent ; celles d'un autre bureau font changer de bureau.
+- Ne la veux pas ? Décoche « Roue des fenêtres ouvertes » dans les réglages : ton bouton « précédent » retrouve son action normale.
+
+<p align="center">
+  <img src="docs/img/deux-roues.png" alt="Deux boutons, deux roues : applis à gauche, fenêtres à droite" width="100%">
+</p>
+
 ## Pourquoi Noria
 
 - **Aucun clavier, aucun menu à ouvrir.** Ton pouce est déjà sur le bouton.
 - **Tes applis, à la bonne place.** Jusqu'à 12 parts, tu décides de leur ordre : le cerveau retient « Firefox en haut,
   Terminal en bas à droite » mieux qu'une liste.
+- **Deux boutons, deux usages.** « Suivant » lance, « précédent » navigue entre tes fenêtres.
 - **Des applis ou n'importe quelle commande.** Une part peut lancer un script, ouvrir un dossier, un site…
 - **Se règle en quelques clics.** Une fenêtre de réglages, pas de fichier à éditer à la main.
 - **Discret.** Un petit programme Python/GTK qui tourne en arrière-plan, sans service ni compte. Il se met en pause d'un clic
@@ -74,6 +93,7 @@ Menu des applications → **Noria**. Tout est enregistré automatiquement.
 - **Ajouter, retirer, modifier** des applis (choisies dans la liste de celles installées) ou des commandes personnalisées.
 - **Les placer** : glisse une part sur une autre dans l'aperçu pour échanger leurs places, ou utilise les flèches.
 - **Régler l'apparence** : taille, opacité, couleur, zone neutre au centre, délai d'affichage.
+- **Choisir les boutons** : un pour les applis, un pour les fenêtres (jamais le même), ou désactiver la roue des fenêtres.
 - **Interrupteur de pause**, démarrage automatique et état en direct (en marche, en pause, problème…).
 - Un accès **⚙ aux réglages** peut être ajouté dans la roue elle-même.
 
@@ -102,6 +122,7 @@ Noria le détecte.
 | **Wayland** | ❌ non pris en charge (Wayland interdit à un programme de capter un bouton de souris globalement) |
 | **Testé sur** | Zorin OS 18 (Ubuntu 24.04, GNOME, X11) ; tests automatiques sur Ubuntu 24.04 |
 | **Autres distributions** | devraient fonctionner si Python 3, GTK 3 et X11 sont présents — retours bienvenus |
+| **Roue des fenêtres** | utilise la norme EWMH (GNOME, KDE, XFCE, Cinnamon, MATE…) ; testée sur GNOME |
 | **Windows, macOS** | ❌ non |
 
 Sous Wayland, Noria te le dit clairement dans ses réglages. À l'écran de connexion, clique sur la roue crantée et choisis
@@ -113,6 +134,7 @@ la session « … sur Xorg » pour l'utiliser.
 noria             démarre Noria si besoin et ouvre les réglages
 noria --status    état du démon, bouton, chemins de la config et du journal
 noria --stop      arrête le démon
+noria --windows   liste les fenêtres que la roue des fenêtres proposerait
 noria --help
 ```
 
@@ -128,9 +150,14 @@ session Wayland…). `noria --status` donne les mêmes informations.
 Peu importe : **Changer…** dans les réglages détecte le bouton quand tu appuies dessus.
 En général 9 = « suivant » et 8 = « précédent ».
 
-**Mes applis ne reçoivent plus mon bouton « suivant ».**
-C'est voulu : Noria le garde pour lui. L'option « Un clic bref garde l'action normale » renvoie un clic quand tu relâches
-sans avoir bougé, et l'interrupteur de pause rend le bouton aux autres programmes.
+**Mes applis ne reçoivent plus mes boutons « suivant » et « précédent ».**
+C'est voulu : Noria les garde pour lui. L'option « Un clic bref garde l'action normale » renvoie un clic quand tu relâches
+sans avoir bougé, l'interrupteur de pause rend les boutons aux autres programmes, et décocher « Roue des fenêtres ouvertes »
+rend le bouton « précédent » à ses fonctions d'origine (retour arrière dans le navigateur, par exemple).
+
+**Une fenêtre manque dans la roue des fenêtres.**
+Elle n'apparaît pas si c'est la fenêtre actuelle (on ne te propose pas d'y aller, tu y es déjà), si c'est un tableau de bord,
+le bureau ou une bulle, ou si l'appli se cache de la barre des tâches. `noria --windows` montre exactement ce que Noria voit.
 
 **Comment mettre à jour ?**
 Installe le nouveau `.deb` (ou relance `./install.sh`) : Noria redémarre tout seul sur la nouvelle version.

@@ -3,6 +3,22 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le titre de chaque version (`## [x.y.z]`) sert de texte à la release GitHub.
 
+## [1.1.0] - 2026-12-15
+
+### Ajouté
+- **Roue des fenêtres** (comme Alt+Tab) sur un second bouton, « précédent » par défaut : reste appuyé, tes fenêtres ouvertes s'affichent (la plus récemment utilisée en haut, la fenêtre actuelle exclue), relâche sur l'une d'elles pour y aller. Un petit geste vers le haut suffit pour revenir à la fenêtre d'avant.
+- Les fenêtres réduites sont proposées (icône estompée) et sorties de la réduction ; une fenêtre d'un autre bureau fait changer de bureau.
+- Réglages : case pour activer ou non la roue des fenêtres, choix de son bouton (jamais le même que celui des applis).
+- `noria --windows` : liste les fenêtres telles que la roue les voit.
+- Le titre de la fenêtre survolée s'affiche au centre de la roue.
+
+### Modifié
+- Fenêtre de réglages plus compacte : l'aperçu prend moins de place et la colonne de droite défile sur les petits écrans.
+
+### À savoir
+- La roue des fenêtres est activée par défaut et prend le bouton « précédent » (8). Pour garder son action normale (retour arrière), décoche « Roue des fenêtres ouvertes » dans les réglages ; l'option « clic bref garde l'action normale » s'applique aux deux boutons.
+- Elle utilise la norme EWMH (GNOME, KDE, XFCE, Cinnamon, MATE…) ; testée sur GNOME (Mutter).
+
 ## [1.0.0] - 2026-12-15
 
 Première version publique.

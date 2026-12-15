@@ -145,3 +145,108 @@ class Launch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def W(i, cls="App", title="", hidden=False, **kw):
+    return {"id": i, "cls": cls, "inst": cls.lower(), "title": title, "app_id": "", "hidden": hidden, **kw}
+
+
+class SwitcherConfig(unittest.TestCase):
+    def test_defaults(self):
+        cfg = noria.sanitize({"items": []})
+        self.assertTrue(cfg["switcher"])
+        self.assertEqual((cfg["button"], cfg["switcher_button"]), (9, 8))
+
+    def test_same_button_is_repaired(self):
+        cfg = noria.sanitize({"button": 9, "switcher_button": 9})
+        self.assertNotEqual(cfg["button"], cfg["switcher_button"])
+        cfg = noria.sanitize({"button": 8, "switcher_button": 8})
+        self.assertEqual((cfg["button"], cfg["switcher_button"]), (8, 9))
+
+    def test_reserved_and_garbage_switcher_buttons(self):
+        self.assertEqual(noria.sanitize({"switcher_button": 1})["switcher_button"], 8)
+        self.assertEqual(noria.sanitize({"switcher_button": "x"})["switcher_button"], 8)
+        self.assertEqual(noria.sanitize({"switcher_button": 12})["switcher_button"], 12)
+
+    def test_switcher_can_be_turned_off(self):
+        self.assertFalse(noria.sanitize({"switcher": False})["switcher"])
+
+
+class WindowFilter(unittest.TestCase):
+    def test_normal_window_is_kept(self):
+        self.assertTrue(noria.is_switchable(set(), set()))
+        self.assertTrue(noria.is_switchable({"_NET_WM_WINDOW_TYPE_NORMAL"}, {noria.HIDDEN}))   # réduite = gardée
+
+    def test_desktop_dock_and_skip_taskbar_are_dropped(self):
+        self.assertFalse(noria.is_switchable({"_NET_WM_WINDOW_TYPE_DESKTOP"}, set()))
+        self.assertFalse(noria.is_switchable({"_NET_WM_WINDOW_TYPE_DOCK"}, set()))
+        self.assertFalse(noria.is_switchable(set(), {noria.SKIP_TASKBAR}))
+
+
+class WindowOrder(unittest.TestCase):
+    wins = [W(1), W(2), W(3), W(4)]            # pile : 4 est tout en haut
+
+    def test_current_window_is_excluded_and_previous_comes_first(self):
+        out = noria.order_windows(self.wins, mru=[3, 1, 4, 2], active=3)
+        self.assertEqual([w["id"] for w in out], [1, 4, 2])
+
+    def test_unknown_windows_follow_stack_order_top_first(self):
+        out = noria.order_windows(self.wins, mru=[2], active=2)
+        self.assertEqual([w["id"] for w in out], [4, 3, 1])
+
+    def test_mru_beats_stack(self):
+        out = noria.order_windows(self.wins, mru=[1, 2, 3, 4], active=0)
+        self.assertEqual([w["id"] for w in out], [1, 2, 3, 4])
+
+    def test_no_windows(self):
+        self.assertEqual(noria.order_windows([], [], 0), [])
+        self.assertEqual(noria.order_windows([W(1)], [1], 1), [])      # seule fenêtre = la courante
+
+
+class FakeInfo:
+    def __init__(self, name):
+        self.name = name
+
+    def get_display_name(self):
+        return self.name
+
+    def get_icon(self):
+        return None
+
+
+class WindowItems(unittest.TestCase):
+    def test_match_prefers_exact_ids_over_names(self):
+        ff, other = FakeInfo("Firefox"), FakeInfo("Autre")
+        index = ({"firefox": ff}, {"navigator": other})
+        self.assertIs(noria.match_app(index, W(1, cls="firefox", inst="Navigator")), ff)
+        self.assertIs(noria.match_app(index, W(1, cls="Firefox")), ff)          # insensible à la casse
+        self.assertIsNone(noria.match_app(index, W(1, cls="inconnu")))
+
+    def test_gtk_application_id_wins(self):
+        calc, other = FakeInfo("Calculatrice"), FakeInfo("X")
+        index = ({"org.gnome.calculator": calc, "x": other}, {})
+        self.assertIs(noria.match_app(index, W(1, cls="x", app_id="org.gnome.Calculator")), calc)
+
+    def test_pretty_class(self):
+        self.assertEqual(noria.pretty_class("com.discordapp.Discord"), "Discord")
+        self.assertEqual(noria.pretty_class("Dofus.x64"), "Dofus.x64")
+        self.assertEqual(noria.pretty_class("my-app"), "My app")
+        self.assertEqual(noria.pretty_class(""), "Fenêtre")
+
+    def test_shorten(self):
+        self.assertEqual(noria.shorten("court"), "court")
+        self.assertEqual(len(noria.shorten("x" * 80)), 26)
+        self.assertTrue(noria.shorten("x" * 80).endswith("…"))
+        self.assertEqual(noria.shorten("  a \n b  "), "a b")
+
+    def test_item_without_desktop_file_uses_class_name(self):
+        it = noria.window_item(W(7, cls="Zorglub", title="Mon titre", hidden=True), ({}, {}))
+        self.assertEqual((it["name"], it["subtitle"], it["window"], it["hidden"]), ("Zorglub", "Mon titre", 7, True))
+
+    def test_wheel_with_window_items_draws(self):
+        import cairo
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
+        cr = cairo.Context(surf)
+        items = [noria.window_item(W(i, cls=f"app{i}", title="Un titre de fenêtre très très long"), ({}, {}))
+                 for i in range(5)]
+        noria.draw_wheel(cr, items, 2, (0, -60), 1.0, 28, noria.style_from_cfg({}), 400)
