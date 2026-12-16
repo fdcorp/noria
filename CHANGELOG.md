@@ -3,6 +3,15 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le titre de chaque version (`## [x.y.z]`) sert de texte à la release GitHub.
 
+## [1.3.0] - 2026-12-16
+
+### Ajouté
+- **Plus de doublons** : quand tu choisis une appli déjà ouverte dans la roue, Noria te ramène à sa fenêtre (la plus récemment utilisée s'il y en a plusieurs, même réduite ou sur un autre bureau) au lieu d'en ouvrir une deuxième. Les commandes personnalisées se lancent toujours.
+- Réglages : case « Appli déjà ouverte : revenir à sa fenêtre » (cochée par défaut). Décochée, la roue relance l'appli comme avant. Réglage `focus_existing` dans `config.json`.
+
+### À savoir
+- Pour les applis qui s'ouvrent volontairement en plusieurs fenêtres (Terminal, Fichiers…), la roue te ramène à la dernière fenêtre utilisée : décoche la case si tu préfères en ouvrir une nouvelle à chaque fois.
+
 ## [1.2.1] - 2026-12-16
 
 ### Modifié

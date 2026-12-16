@@ -96,6 +96,50 @@ class Style(unittest.TestCase):
         self.assertGreater(noria.wheel_px({"scale": 1.5}), noria.BASE)
 
 
+class FakeApp:
+    def __init__(self, did, wm=None):
+        self.did, self.wm = did, wm
+
+    def get_id(self):
+        return self.did
+
+    def get_startup_wm_class(self):
+        return self.wm
+
+
+class FocusExisting(unittest.TestCase):
+    def setUp(self):
+        self.ff = FakeApp("org.mozilla.firefox.desktop", "firefox")
+        self.nau = FakeApp("org.gnome.Nautilus.desktop")
+        self.index = ({"firefox": self.ff, "org.mozilla.firefox": self.ff, "org.gnome.nautilus": self.nau}, {})
+
+    def test_default_on_and_sanitized(self):
+        self.assertTrue(noria.sanitize({})["focus_existing"])
+        self.assertFalse(noria.sanitize({"focus_existing": False})["focus_existing"])
+
+    def test_no_window_means_launch(self):
+        wins = [W(1, cls="org.gnome.Nautilus")]
+        self.assertIsNone(noria.find_app_window(wins, self.index, self.ff, []))
+        self.assertIsNone(noria.find_app_window([], self.index, self.ff, []))
+
+    def test_finds_by_window_class(self):
+        wins = [W(1, cls="org.gnome.Nautilus"), W(2, cls="firefox")]
+        self.assertEqual(noria.find_app_window(wins, self.index, self.ff, [])["id"], 2)
+
+    def test_finds_by_other_class_spelling(self):
+        # le .desktop dit « firefox » mais la fenêtre se présente par l'id du .desktop
+        wins = [W(3, cls="Navigator", app_id="org.mozilla.firefox")]
+        self.assertEqual(noria.find_app_window(wins, self.index, self.ff, [])["id"], 3)
+
+    def test_several_windows_take_most_recent(self):
+        wins = [W(1, cls="firefox"), W(2, cls="firefox"), W(3, cls="firefox")]
+        self.assertEqual(noria.find_app_window(wins, self.index, self.ff, [2, 3, 1])["id"], 2)
+        self.assertEqual(noria.find_app_window(wins, self.index, self.ff, [])["id"], 1)    # sans historique : la 1re
+
+    def test_unknown_window_does_not_match(self):
+        self.assertIsNone(noria.find_app_window([W(1, cls="autre chose")], self.index, self.ff, [1]))
+
+
 class IconStyle(unittest.TestCase):
     def _pixbuf(self, rgba, w=4, h=3):
         from gi.repository import GdkPixbuf, GLib
