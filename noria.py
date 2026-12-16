@@ -40,7 +40,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 APP = "noria"
 MAX_ITEMS = 12      # au-delà, les parts sont trop étroites pour être visées
 log = logging.getLogger(APP)
@@ -59,6 +59,7 @@ DEFAULTS = {
     "scale": 1.0,             # taille de la roue (0.6 à 1.6)
     "opacity": 0.88,          # opacité du fond (0.3 à 1)
     "accent": "#3385fa",      # couleur de la part visée
+    "icon_style": "color",    # icônes : "color" (couleurs d'origine) ou "mono" (monochrome)
     "enabled": True,          # False = en pause : le bouton garde son action normale
     "welcomed": False,        # le message d'accueil a été vu
     "items": [],
@@ -110,6 +111,9 @@ def _num(value, default, lo, hi, cast=float):
     return max(lo, min(hi, value))
 
 
+ICON_STYLES = ("color", "mono")
+
+
 def sanitize(cfg):
     """Remet d'aplomb une config modifiée à la main (valeurs absurdes, applis mal formées…)."""
     d = DEFAULTS
@@ -120,6 +124,7 @@ def sanitize(cfg):
     cfg["scale"] = _num(cfg.get("scale"), d["scale"], 0.6, 1.6)
     cfg["opacity"] = _num(cfg.get("opacity"), d["opacity"], 0.3, 1.0)
     cfg["accent"] = str(cfg.get("accent") or d["accent"])
+    cfg["icon_style"] = cfg["icon_style"] if cfg.get("icon_style") in ICON_STYLES else d["icon_style"]
     for key in ("tap_passthrough", "enabled", "welcomed", "switcher"):
         cfg[key] = bool(cfg.get(key, d[key]))
     sb = int(_num(cfg.get("switcher_button"), d["switcher_button"], 1, 31, int))
@@ -214,6 +219,7 @@ def style_from_cfg(cfg):
         "scale": max(0.6, min(1.6, float(cfg.get("scale", 1.0)))),
         "accent": (c.red, c.green, c.blue),
         "alpha": max(0.3, min(1.0, float(cfg.get("opacity", 0.88)))),
+        "mono": cfg.get("icon_style") == "mono",
     }
 
 
@@ -243,9 +249,84 @@ def _centered_text(cr, text, max_w, size, bold=True, rgba=(1, 1, 1, 1)):
     cr.show_text(text)
 
 
-def item_pixbuf(item):
+FALLBACK_THEMES = ("Zorin", "Adwaita", "Yaru", "breeze", "Papirus", "hicolor")   # thèmes colorés de repli
+_color_cache = {}
+
+
+def is_colorful(pb):
+    """Vrai si l'icône contient de vraies couleurs (un thème monochrome donne des gris)."""
+    if pb is None:
+        return False
+    ch, stride, px = pb.get_n_channels(), pb.get_rowstride(), pb.get_pixels()
+    for y in range(pb.get_height()):
+        for x in range(pb.get_width()):
+            i = y * stride + x * ch
+            if (ch < 4 or px[i + 3] > 128) and max(px[i:i + 3]) - min(px[i:i + 3]) >= 40:
+                return True
+    return False
+
+
+def load_color_icon(name, size=48):
+    """Icône « en couleurs » : celle du thème du bureau, sauf si ce thème est monochrome — on
+    cherche alors la même icône dans un thème coloré (Zorin, Adwaita…)."""
+    key = (name, size)
+    if key in _color_cache:
+        return _color_cache[key]
+    pb = load_icon(name, size)
+    if not is_colorful(pb) and name and not os.path.isabs(name):
+        for theme_name in FALLBACK_THEMES:
+            try:
+                theme = Gtk.IconTheme.new()
+                theme.set_custom_theme(theme_name)
+                if theme.has_icon(name):
+                    cand = theme.load_icon(name, size, Gtk.IconLookupFlags.FORCE_SIZE)
+                    if is_colorful(cand):
+                        pb = cand
+                        break
+            except GLib.Error:
+                continue
+    _color_cache[key] = pb
+    return pb
+
+
+_mono_cache = {}
+
+
+def monochrome(pb):
+    """Version monochrome d'une icône : niveaux de gris relevés (le noir pur resterait invisible
+    sur le fond sombre de la roue), transparence conservée. Résultat mis en cache."""
+    if pb is None:
+        return None
+    hit = _mono_cache.get(id(pb))
+    if hit and hit[0] is pb:                      # on garde pb : son id ne peut pas être réutilisé
+        return hit[1]
+    w, h, ch, stride = pb.get_width(), pb.get_height(), pb.get_n_channels(), pb.get_rowstride()
+    src = pb.get_pixels()
+    out = bytearray(w * h * 4)
+    for y in range(h):
+        row = y * stride
+        for x in range(w):
+            i = row + x * ch
+            r, g, b = src[i], src[i + 1], src[i + 2]
+            v = int(96 + 159 * (0.299 * r + 0.587 * g + 0.114 * b) / 255)     # 0..255 -> 96..255
+            o = (y * w + x) * 4
+            out[o] = out[o + 1] = out[o + 2] = v
+            out[o + 3] = src[i + 3] if ch == 4 else 255
+    mono = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(out)), GdkPixbuf.Colorspace.RGB,
+                                           True, 8, w, h, w * 4)
+    if len(_mono_cache) > 400:                    # les fenêtres changent sans cesse : on borne
+        _mono_cache.clear()
+    _mono_cache[id(pb)] = (pb, mono)
+    return mono
+
+
+def item_pixbuf(item, mono=False, size=48):
     """Icône d'une part : pixbuf déjà prêt (icône d'une fenêtre) ou icône du thème."""
-    return item.get("pixbuf") or load_icon(item.get("icon"), 48)
+    if item.get("pixbuf"):
+        pb = item["pixbuf"]
+    else:
+        pb = load_icon(item.get("icon"), size) if mono else load_color_icon(item.get("icon"), size)
+    return monochrome(pb) if mono else pb
 
 
 def draw_wheel(cr, items, selected, vec, progress=1.0, deadzone=28, style=None, size=None):
@@ -290,7 +371,7 @@ def draw_wheel(cr, items, selected, vec, progress=1.0, deadzone=28, style=None, 
 
             rm = (R_IN + R_OUT) / 2 + (5 if sel else 0)
             ix, iy = rm * math.cos(a_c), rm * math.sin(a_c)
-            pb = item_pixbuf(item)
+            pb = item_pixbuf(item, style.get("mono", False))
             if pb is not None:
                 k = (54 if sel else 44) / 48
                 cr.save()
@@ -1196,7 +1277,7 @@ class Preview(Gtk.DrawingArea):
         draw_wheel(cr, items, sel, vec, 1.0, R_IN * st["scale"] * 0.8, st, size)
         cr.restore()
         if self.drag_from >= 0:
-            pb = load_icon(items[self.drag_from].get("icon"), 48)
+            pb = item_pixbuf(items[self.drag_from], st["mono"])
             if pb:
                 Gdk.cairo_set_source_pixbuf(cr, pb, self.pos[0] - 24, self.pos[1] - 24)
                 cr.paint_with_alpha(0.85)
@@ -1330,6 +1411,12 @@ class Settings(Gtk.ApplicationWindow):
         self.color = Gtk.ColorButton.new_with_rgba(c)
         self.color.connect("color-set", lambda b: self.set_opt("accent", b.get_rgba().to_string()))
         add_row("Couleur de la part visée", self.color)
+        self.icon_combo = Gtk.ComboBoxText()
+        self.icon_combo.append("color", "En couleurs")
+        self.icon_combo.append("mono", "Monochrome")
+        self.icon_combo.set_active_id(self.cfg.get("icon_style", "color"))
+        self.icon_combo.connect("changed", self._on_icon_style)
+        add_row("Style des icônes", self.icon_combo)
         add_row("Zone neutre au centre", slider("deadzone", 10, 80, 2, 1, "%d px"))
         add_row("Délai avant d'afficher la roue", slider("show_delay_ms", 0, 500, 10, 1, "%d ms"))
 
@@ -1392,6 +1479,10 @@ class Settings(Gtk.ApplicationWindow):
             self._save_id = 0
             save_config(self.cfg)
 
+    def _on_icon_style(self, combo):
+        self.set_opt("icon_style", combo.get_active_id() or "color")
+        self.refresh()                          # la liste des applis suit le style choisi
+
     def set_opt(self, key, value):
         self.cfg[key] = value
         if self._save_id:
@@ -1419,7 +1510,7 @@ class Settings(Gtk.ApplicationWindow):
             self.sel = len(items) - 1
         for i, it in enumerate(items):
             r = Gtk.Box(spacing=6, margin=5)
-            pb = load_icon(it.get("icon"), 32)
+            pb = item_pixbuf(it, self.cfg.get("icon_style") == "mono", 32)
             r.pack_start(Gtk.Image.new_from_pixbuf(pb) if pb else Gtk.Image(), False, False, 0)
             r.pack_start(Gtk.Label(label=f"{i + 1}.  {it['name']}", xalign=0), True, True, 0)
             for icon, tip, cb, ok in (

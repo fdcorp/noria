@@ -3,6 +3,14 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le titre de chaque version (`## [x.y.z]`) sert de texte à la release GitHub.
 
+## [1.2.0] - 2026-12-16
+
+### Ajouté
+- **Style des icônes** : dans les réglages, choisis des icônes **en couleurs** ou **monochromes** (niveaux de gris clairs, lisibles sur le fond sombre de la roue). Le choix s'applique aux deux roues, à l'aperçu et à la liste des applis. Réglage `icon_style` (`"color"` ou `"mono"`) dans `config.json`.
+
+### Modifié
+- « En couleurs » montre les vraies couleurs des applis même si ton thème d'icônes est monochrome : Noria va alors chercher la même icône dans un thème coloré installé (Zorin, Adwaita, Yaru, Breeze, Papirus ou hicolor). Pour retrouver des icônes sobres, choisis « Monochrome ».
+
 ## [1.1.0] - 2026-12-15
 
 ### Ajouté

@@ -96,6 +96,57 @@ class Style(unittest.TestCase):
         self.assertGreater(noria.wheel_px({"scale": 1.5}), noria.BASE)
 
 
+class IconStyle(unittest.TestCase):
+    def _pixbuf(self, rgba, w=4, h=3):
+        from gi.repository import GdkPixbuf, GLib
+        data = bytes(rgba) * (w * h)
+        return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, True, 8, w, h, w * 4)
+
+    def test_default_is_color(self):
+        self.assertEqual(noria.sanitize({})["icon_style"], "color")
+        self.assertFalse(noria.style_from_cfg(noria.sanitize({}))["mono"])
+
+    def test_mono_is_kept_and_garbage_repaired(self):
+        self.assertEqual(noria.sanitize({"icon_style": "mono"})["icon_style"], "mono")
+        self.assertTrue(noria.style_from_cfg({"icon_style": "mono"})["mono"])
+        for bad in ("noir", 3, None, ["mono"]):
+            self.assertEqual(noria.sanitize({"icon_style": bad})["icon_style"], "color")
+
+    def test_mono_pixbuf_is_gray_keeps_alpha_and_is_cached(self):
+        pb = self._pixbuf([200, 30, 30, 128])                 # rouge à moitié transparent
+        m = noria.monochrome(pb)
+        px = m.get_pixels()
+        self.assertEqual((m.get_width(), m.get_height()), (4, 3))
+        self.assertTrue(m.get_has_alpha())
+        r, g, b, a = px[0], px[1], px[2], px[3]
+        self.assertEqual((r, g), (g, b))                        # gris : R = G = B
+        self.assertEqual(a, 128)                                # transparence conservée
+        self.assertIs(noria.monochrome(pb), m)                  # cache
+
+    def test_black_stays_visible_and_white_stays_white(self):
+        black = noria.monochrome(self._pixbuf([0, 0, 0, 255])).get_pixels()[0]
+        white = noria.monochrome(self._pixbuf([255, 255, 255, 255])).get_pixels()[0]
+        self.assertGreater(black, 60)
+        self.assertEqual(white, 255)
+
+    def test_rgb_without_alpha_and_none(self):
+        from gi.repository import GdkPixbuf, GLib
+        pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes([10, 200, 10]) * 4), GdkPixbuf.Colorspace.RGB,
+                                             False, 8, 2, 2, 6)
+        self.assertEqual(noria.monochrome(pb).get_pixels()[3], 255)
+        self.assertIsNone(noria.monochrome(None))
+
+    def test_item_pixbuf_and_wheel_draw_in_both_styles(self):
+        import cairo
+        items = [{"name": f"a{i}", "pixbuf": self._pixbuf([20 * i, 100, 200, 255], 48, 48)} for i in range(5)]
+        self.assertIsNot(noria.item_pixbuf(items[0], True), items[0]["pixbuf"])
+        self.assertIs(noria.item_pixbuf(items[0], False), items[0]["pixbuf"])
+        for mono in (False, True):
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
+            noria.draw_wheel(cairo.Context(surf), items, 1, (0, -60), 1.0, 28,
+                             noria.style_from_cfg({"icon_style": "mono" if mono else "color"}), 400)
+
+
 class Autostart(unittest.TestCase):
     def test_toggle(self):
         noria.set_autostart(False)
