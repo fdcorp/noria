@@ -162,7 +162,7 @@ def toast(cr, cx, y, name, icon_name, alpha, size=17):
     cr.set_source_rgba(1, 1, 1, 0.16)
     cr.set_line_width(1)
     cr.stroke()
-    pb = noria.load_icon(icon_name, 48)
+    pb = noria.load_color_icon(icon_name, 48)
     if pb:
         cr.save()
         k = (size * 1.7) / 48
@@ -361,7 +361,7 @@ def desk_window(cr, W, H, k, front):
     rounded(cr, X, Y, w, 26, 10)
     cr.set_source_rgba(*TINT[k], 0.30 if front else 0.16)
     cr.fill()
-    pb = noria.load_icon(ITEMS[i]["icon"], 48)
+    pb = noria.load_color_icon(ITEMS[i]["icon"], 48)
     if pb:
         cr.save()
         cr.translate(X + 8, Y + 4)
@@ -485,6 +485,35 @@ def make_two_wheels():
     s.write_to_png(str(OUT / "deux-roues.png"))
 
 
+# ---------------------------------------------------------------- style des icônes
+
+def make_icon_styles():
+    PW, PH, M = 460, 400, 24
+    W, H = 2 * PW + 3 * M, PH + 2 * M + 70
+    s, cr = new_surface(W, H)
+    rounded(cr, 0, 0, W, H, 22)
+    cr.set_source_rgb(0.085, 0.095, 0.13)
+    cr.fill()
+    sel = 1
+    origin = (PW / 2, PH / 2)
+    a = sel * 2 * math.pi / len(ITEMS)
+    cur = (origin[0] + math.sin(a) * 78, origin[1] - math.cos(a) * 78)
+    for i, (mode, label) in enumerate((("color", "En couleurs"), ("mono", "Monochrome"))):
+        st = noria.style_from_cfg({"icon_style": mode})
+        st["scale"] = 0.92
+        sc = scene(PW, PH, origin=origin, cur=cur, down=True, wheel_p=1.0, selected=sel, style=st,
+                   variant=i, hud=False)
+        x = M + i * (PW + M)
+        cr.save()
+        rounded(cr, x, M, PW, PH, 14)
+        cr.clip()
+        cr.set_source_surface(sc, x, M)
+        cr.paint()
+        cr.restore()
+        text(cr, label, x + PW / 2, M + PH + 44, 26, (1, 1, 1, 1), bold=True, anchor="c")
+    s.write_to_png(str(OUT / "icones.png"))
+
+
 # ---------------------------------------------------------------- bannière et aperçu social
 
 def make_banner(name, W, H, k):
@@ -525,5 +554,6 @@ if __name__ == "__main__":
     make_gif()
     make_windows_gif()
     make_two_wheels()
+    make_icon_styles()
     for p in sorted(OUT.glob("*")):
         print(f"{p.name:22s} {p.stat().st_size / 1024:7.0f} Ko")
