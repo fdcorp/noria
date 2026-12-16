@@ -40,7 +40,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 APP = "noria"
 MAX_ITEMS = 12      # au-delà, les parts sont trop étroites pour être visées
 log = logging.getLogger(APP)
@@ -53,6 +53,7 @@ DEFAULTS = {
     "button": 9,              # 9 = « suivant », 8 = « précédent »
     "switcher": True,         # roue des fenêtres ouvertes (comme Alt+Tab) sur un second bouton
     "switcher_button": 8,     # par défaut « précédent »
+    "focus_existing": True,   # appli déjà ouverte : on revient à sa fenêtre au lieu d'en lancer une autre
     "deadzone": 28,           # pixels au centre où relâcher = annuler
     "show_delay_ms": 120,     # la roue n'apparaît qu'après ce délai (un geste rapide marche sans la voir)
     "tap_passthrough": False, # un clic court (sans bouger) renvoie le vrai bouton « suivant »
@@ -125,7 +126,7 @@ def sanitize(cfg):
     cfg["opacity"] = _num(cfg.get("opacity"), d["opacity"], 0.3, 1.0)
     cfg["accent"] = str(cfg.get("accent") or d["accent"])
     cfg["icon_style"] = cfg["icon_style"] if cfg.get("icon_style") in ICON_STYLES else d["icon_style"]
-    for key in ("tap_passthrough", "enabled", "welcomed", "switcher"):
+    for key in ("tap_passthrough", "enabled", "welcomed", "switcher", "focus_existing"):
         cfg[key] = bool(cfg.get(key, d[key]))
     sb = int(_num(cfg.get("switcher_button"), d["switcher_button"], 1, 31, int))
     if sb in (1, 3, 4, 5, 6, 7) or sb == cfg["button"]:        # réservé, ou déjà pris par la roue des applis
@@ -753,6 +754,30 @@ def match_app(index, win):
     return None
 
 
+def app_keys(info):
+    """Noms (minuscules) sous lesquels les fenêtres d'une appli se présentent : classe de fenêtre, id du .desktop."""
+    did = info.get_id() or ""
+    stem = did[:-8] if did.endswith(".desktop") else did
+    return {k.lower() for k in (info.get_startup_wm_class(), stem) if k}
+
+
+def find_app_window(wins, index, info, mru):
+    """Fenêtre déjà ouverte de l'appli `info` (la plus récemment utilisée), ou None.
+    `wins` : dictionnaires de XConn.windows() ; `mru` : identifiants de fenêtres, récents d'abord."""
+    keys = app_keys(info)
+    found = []
+    for w in wins:
+        m = match_app(index, w)
+        if (m is not None and m.get_id() == info.get_id()) or \
+                keys & {k.lower() for k in (w.get("app_id"), w.get("cls"), w.get("inst")) if k}:
+            found.append(w)
+    if not found:
+        return None
+    rank = {w: i for i, w in enumerate(mru)}
+    far = len(mru) + 1
+    return min(found, key=lambda w: rank.get(w["id"], far))
+
+
 def pretty_class(cls):
     """« com.discordapp.Discord » -> « Discord », « Dofus.x64 » -> « Dofus.x64 »."""
     parts = cls.split(".")
@@ -1119,6 +1144,19 @@ class Daemon:
         index = build_app_index()
         return [window_item(w, index, self.x) for w in wins[:MAX_ITEMS]]
 
+    def _existing_window(self, item):
+        """Fenêtre déjà ouverte de l'appli de cette part, ou None (aussi si on ne peut pas savoir)."""
+        if not self.cfg.get("focus_existing", True) or not item.get("desktop_id"):
+            return None
+        info = desktop_info(item["desktop_id"])
+        if info is None:
+            return None
+        try:
+            return find_app_window(self.x.windows(), build_app_index(), info, self.mru)
+        except Exception:  # noqa: BLE001 — au pire on relance l'appli comme avant
+            log.exception("recherche de la fenêtre de %s impossible", item["desktop_id"])
+            return None
+
     def _press(self, x, y, button):
         self.mode = self.kinds.get(button, "launcher")
         self.active_btn = button
@@ -1173,6 +1211,11 @@ class Daemon:
                     print(f"ACTIVATE {item['name']} | {item.get('subtitle', '')}", flush=True)
                 else:
                     self.x.activate(item["window"])
+            elif (win := self._existing_window(item)) is not None:
+                if self.dry:
+                    print(f"FOCUS {item['name']} | {win.get('title', '')}", flush=True)
+                else:
+                    self.x.activate(win["id"])
             elif self.dry:
                 print(f"LAUNCH {item['name']}", flush=True)
             elif not launch(item):
@@ -1447,6 +1490,11 @@ class Settings(Gtk.ApplicationWindow):
         r += 1
         self._update_btn_label()
 
+        self.focus_check = Gtk.CheckButton(label="Appli déjà ouverte : revenir à sa fenêtre")
+        self.focus_check.set_active(bool(self.cfg.get("focus_existing", True)))
+        self.focus_check.connect("toggled", lambda c: self.set_opt("focus_existing", c.get_active()))
+        grid.attach(self.focus_check, 0, r, 2, 1)
+        r += 1
         self.chk = Gtk.CheckButton(label="Un clic bref (sans bouger) garde l'action normale du bouton")
         self.chk.set_active(bool(self.cfg.get("tap_passthrough")))
         self.chk.connect("toggled", lambda c: self.set_opt("tap_passthrough", c.get_active()))

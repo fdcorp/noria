@@ -53,6 +53,8 @@ Le bouton « précédent » ouvre la roue de **toutes tes fenêtres ouvertes**, 
 - **Tes applis, à la bonne place.** Jusqu'à 12 parts, tu décides de leur ordre : le cerveau retient « Firefox en haut,
   Terminal en bas à droite » mieux qu'une liste.
 - **Deux boutons, deux usages.** « Suivant » lance, « précédent » navigue entre tes fenêtres.
+- **Pas de doublon.** Si l'appli est déjà ouverte, la roue te ramène à sa fenêtre au lieu d'en ouvrir une deuxième
+  (ça se désactive dans les réglages si tu préfères une nouvelle fenêtre à chaque fois).
 - **Des applis ou n'importe quelle commande.** Une part peut lancer un script, ouvrir un dossier, un site…
 - **Se règle en quelques clics.** Une fenêtre de réglages, pas de fichier à éditer à la main.
 - **Discret.** Un petit programme Python/GTK qui tourne en arrière-plan, sans service ni compte. Il se met en pause d'un clic
@@ -161,6 +163,10 @@ En général 9 = « suivant » et 8 = « précédent ».
 C'est voulu : Noria les garde pour lui. L'option « Un clic bref garde l'action normale » renvoie un clic quand tu relâches
 sans avoir bougé, l'interrupteur de pause rend les boutons aux autres programmes, et décocher « Roue des fenêtres ouvertes »
 rend le bouton « précédent » à ses fonctions d'origine (retour arrière dans le navigateur, par exemple).
+
+**Je voudrais une nouvelle fenêtre à chaque fois, pas revenir à l'ancienne.**
+Décoche « Appli déjà ouverte : revenir à sa fenêtre » dans les réglages. Ça ne concerne que les applis (pas les commandes
+personnalisées, qui se lancent toujours) ; s'il y a plusieurs fenêtres de l'appli, Noria choisit la plus récemment utilisée.
 
 **Une fenêtre manque dans la roue des fenêtres.**
 Elle n'apparaît pas si c'est la fenêtre actuelle (on ne te propose pas d'y aller, tu y es déjà), si c'est un tableau de bord,
