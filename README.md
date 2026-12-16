@@ -92,7 +92,7 @@ Menu des applications → **Noria**. Tout est enregistré automatiquement.
 
 - **Ajouter, retirer, modifier** des applis (choisies dans la liste de celles installées) ou des commandes personnalisées.
 - **Les placer** : glisse une part sur une autre dans l'aperçu pour échanger leurs places, ou utilise les flèches.
-- **Régler l'apparence** : taille, opacité, couleur, style des icônes (en couleurs ou monochrome), zone neutre au centre, délai d'affichage.
+- **Régler l'apparence** : taille, opacité, couleur, case « Icônes monochromes », zone neutre au centre, délai d'affichage.
 - **Choisir les boutons** : un pour les applis, un pour les fenêtres (jamais le même), ou désactiver la roue des fenêtres.
 - **Interrupteur de pause**, démarrage automatique et état en direct (en marche, en pause, problème…).
 - Un accès **⚙ aux réglages** peut être ajouté dans la roue elle-même.
@@ -103,8 +103,8 @@ Menu des applications → **Noria**. Tout est enregistré automatiquement.
   <img src="docs/img/styles.png" alt="Quatre styles de roue : bleu, orange translucide, vert opaque, violet discret" width="100%">
 </p>
 
-Et tes icônes, tu les préfères **en couleurs** ou **en monochrome** ? Un simple réglage (« Style des icônes »),
-qui s'applique aux deux roues : applis et fenêtres.
+Et tes icônes, tu les préfères **en couleurs** ou **en monochrome** ? Coche (ou décoche) « Icônes monochromes »
+dans les réglages : ça s'applique aux deux roues, applis et fenêtres.
 
 <p align="center">
   <img src="docs/img/icones.png" alt="La même roue avec des icônes en couleurs, puis en monochrome" width="720">

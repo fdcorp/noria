@@ -40,7 +40,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 APP = "noria"
 MAX_ITEMS = 12      # au-delà, les parts sont trop étroites pour être visées
 log = logging.getLogger(APP)
@@ -1411,12 +1411,11 @@ class Settings(Gtk.ApplicationWindow):
         self.color = Gtk.ColorButton.new_with_rgba(c)
         self.color.connect("color-set", lambda b: self.set_opt("accent", b.get_rgba().to_string()))
         add_row("Couleur de la part visée", self.color)
-        self.icon_combo = Gtk.ComboBoxText()
-        self.icon_combo.append("color", "En couleurs")
-        self.icon_combo.append("mono", "Monochrome")
-        self.icon_combo.set_active_id(self.cfg.get("icon_style", "color"))
-        self.icon_combo.connect("changed", self._on_icon_style)
-        add_row("Style des icônes", self.icon_combo)
+        self.mono_check = Gtk.CheckButton(label="Icônes monochromes")
+        self.mono_check.set_active(self.cfg.get("icon_style") == "mono")
+        self.mono_check.connect("toggled", self._on_icon_style)
+        grid.attach(self.mono_check, 0, r, 2, 1)
+        r += 1
         add_row("Zone neutre au centre", slider("deadzone", 10, 80, 2, 1, "%d px"))
         add_row("Délai avant d'afficher la roue", slider("show_delay_ms", 0, 500, 10, 1, "%d ms"))
 
@@ -1479,8 +1478,8 @@ class Settings(Gtk.ApplicationWindow):
             self._save_id = 0
             save_config(self.cfg)
 
-    def _on_icon_style(self, combo):
-        self.set_opt("icon_style", combo.get_active_id() or "color")
+    def _on_icon_style(self, check):
+        self.set_opt("icon_style", "mono" if check.get_active() else "color")
         self.refresh()                          # la liste des applis suit le style choisi
 
     def set_opt(self, key, value):

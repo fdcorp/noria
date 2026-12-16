@@ -77,7 +77,7 @@ def main():
     app = Gtk.Application(application_id="org.noria.Capture")
     app.register(None)
     win = noria.Settings(app)
-    win.set_default_size(980, 900)
+    win.set_default_size(980, 960)
     win.show_all()
     win.select(2)
 

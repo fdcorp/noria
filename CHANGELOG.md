@@ -3,6 +3,11 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le titre de chaque version (`## [x.y.z]`) sert de texte à la release GitHub.
 
+## [1.2.1] - 2026-12-16
+
+### Modifié
+- Le choix du style des icônes devient une simple case à cocher, **« Icônes monochromes »** (décochée par défaut : icônes en couleurs). Le réglage `icon_style` du fichier de config ne change pas.
+
 ## [1.2.0] - 2026-12-16
 
 ### Ajouté
